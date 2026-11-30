@@ -148,6 +148,11 @@ export default {
       return env.ASSETS.fetch(assetRequest(request, '/tutorial.html'))
     }
 
+    // finance.neu static export (GRANT 2026-11-30). Do not let the SPA index steal this path.
+    if (url.pathname === '/finance' || url.pathname === '/finance/') {
+      return serveAsset(env, request, '/finance/index.html')
+    }
+
     // neuos-live.iso (~360MB) exceeds the 25MB Workers static-asset file
     // limit, so it is hosted as a GitHub Release asset and redirected from
     // here (WO-UI-NEU-DOWNLOAD-1). Update the release tag below if rebuilt.
