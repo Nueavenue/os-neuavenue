@@ -20,7 +20,10 @@ There is no macOS installer yet. This page still opens in any browser.
 ### Short tutorials (start here)
 
 - [Home screen guide](./home-screen-guide.md) — first-screen tour (Try it and planted).
-- [Agent Think — Docs, Sheets, Slides](./agent-think-docs-sheets-slides-guide.md) — Cursor-style right rail + shared composer (▶ Run); Writer kinds (v1.0.28).
+- [Agent Think — Docs, Sheets, Slides](./agent-think-docs-sheets-slides-guide.md) — Cursor-style right rail; same routine on all three apps (v1.0.27).
+- [Docs → Sheets · Option 2](./docs-to-sheets-option2-guide.md) — paste in the Docs paper, click Option 2 · Current output, Excel-style bottom tabs (v1.0.36 capture).
+- [English I/O card · Jeju fixture](./docs-to-sheets-option2-en-io.md) — English input markdown and English Sheets output.
+- [Agent prompt · Docs → Sheets Option 2](./AGENT-PROMPT-DOCS-TO-SHEETS-OPTION2.md) — English paste-ready click-through for another agent.
 - [Try it vs plant (safe)](./try-it-and-plant-guide.md) — browser Next does **not** copy to disk; real plant = download + install.sh / Setup.exe (no wipe).
 - [USB boot · Windows (kids photo walk)](./usb-boot-windows-guide.md) — six stops · Rufus only · S8 menu photos.
 - [USB boot · Linux (kids photo walk)](./usb-boot-linux-guide.md) — six stops · Etcher / Boot kit · S8 menu photos.
