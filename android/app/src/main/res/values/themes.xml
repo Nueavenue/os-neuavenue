@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.OsNeu" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:statusBarColor">@color/os_neu_bg</item>
+        <item name="android:navigationBarColor">@color/os_neu_bg</item>
+        <item name="android:windowBackground">@color/os_neu_bg</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>
