@@ -450,17 +450,90 @@ function mergeSearchHits(...lists) {
   return out
 }
 
+const READER_JS_ONLY_MIN = 80
+const BLOCK_TAGS = ['script', 'style', 'noscript', 'svg', 'template']
+
+function findIgnoreCase(hay, needle, from) {
+  return hay.toLowerCase().indexOf(needle.toLowerCase(), from)
+}
+
+function stripHtmlComments(html) {
+  let out = ''
+  let i = 0
+  const s = String(html || '')
+  while (i < s.length) {
+    const start = s.indexOf('<!--', i)
+    if (start < 0) {
+      out += s.slice(i)
+      break
+    }
+    out += s.slice(i, start)
+    const end = s.indexOf('-->', start + 4)
+    if (end < 0) break
+    i = end + 3
+  }
+  return out
+}
+
+function stripTagBlocks(html, tag) {
+  const s = String(html || '')
+  const openNeedle = `<${tag}`
+  const closeNeedle = `</${tag}`
+  let out = ''
+  let i = 0
+  while (i < s.length) {
+    const start = findIgnoreCase(s, openNeedle, i)
+    if (start < 0) {
+      out += s.slice(i)
+      break
+    }
+    const afterName = start + openNeedle.length
+    const boundary = s[afterName]
+    if (boundary && /[a-z0-9_-]/i.test(boundary)) {
+      out += s.slice(i, afterName)
+      i = afterName
+      continue
+    }
+    out += s.slice(i, start)
+    const gt = s.indexOf('>', afterName)
+    if (gt < 0) break
+    const close = findIgnoreCase(s, closeNeedle, gt + 1)
+    if (close < 0) break
+    const closeEnd = s.indexOf('>', close)
+    if (closeEnd < 0) break
+    i = closeEnd + 1
+  }
+  return out
+}
+
+function stripNonContentBlocks(html) {
+  let s = stripHtmlComments(html)
+  for (const tag of BLOCK_TAGS) s = stripTagBlocks(s, tag)
+  return s
+}
+
+function scrubJsTokens(text) {
+  return text
+    .replace(/\bgbar_\b/gi, ' ')
+    .replace(/\bwgCategories\b/g, ' ')
+    .replace(/\bRLCONF\b/g, ' ')
+    .replace(/\bmw\.config\b/g, ' ')
+    .replace(/\bfunction\s*\(/g, ' ')
+    .replace(/\bCONFIG\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
 function extractArticle(html, pageUrl) {
   const raw = String(html || '').slice(0, 180000)
   const titleMatch = /<title[^>]*>([^<]{0,300})<\/title>/i.exec(raw)
-  const h1Match = /<h1[^>]*>([^<]{0,300})<\/h1>/i.exec(raw)
-  const cleaned = raw
-    .replace(/<script\b[\s\S]{0,8000}?<\/script>/gi, ' ')
-    .replace(/<style\b[\s\S]{0,8000}?<\/style>/gi, ' ')
-    .replace(/<noscript\b[\s\S]{0,4000}?<\/noscript>/gi, ' ')
+  const h1Match = /<h1\b[^>]*>([^<]{0,300})<\/h1>/i.exec(raw)
+  const cleaned = stripNonContentBlocks(raw)
   const title = stripTags((titleMatch && titleMatch[1]) || (h1Match && h1Match[1]) || pageUrl).slice(0, 180)
-  const text = stripTags(cleaned).slice(0, 24000)
-  return { title, text, excerpt: text.slice(0, 280) }
+  const text = scrubJsTokens(stripTags(cleaned)).slice(0, 24000)
+  const jsOnly = text.length < READER_JS_ONLY_MIN
+  if (jsOnly) return { title, text: '', excerpt: '', jsOnly: true }
+  return { title, text, excerpt: text.slice(0, 280), jsOnly: false }
 }
 
 async function fetchTextCapped(url, accept) {
@@ -532,7 +605,14 @@ async function handleDafRead(request) {
     if (!got.ok) return Response.json({ ok: false, reason: `upstream-${got.status}` }, { status: 502 })
     const page = extractArticle(got.text, got.href)
     return Response.json(
-      { ok: true, title: page.title, url: got.href, text: page.text, excerpt: page.excerpt },
+      {
+        ok: true,
+        title: page.title,
+        url: got.href,
+        text: page.jsOnly ? '' : page.text,
+        excerpt: page.jsOnly ? '' : page.excerpt,
+        jsOnly: Boolean(page.jsOnly),
+      },
       { headers: { 'cache-control': 'public, max-age=120' } },
     )
   } catch (err) {
