@@ -602,16 +602,18 @@ async function handleDafRead(request) {
   if (!gate.ok) return Response.json({ ok: false, reason: gate.reason }, { status: 400 })
   try {
     const got = await fetchTextCapped(gate.href, 'text/html')
-    if (!got.ok) return Response.json({ ok: false, reason: `upstream-${got.status}` }, { status: 502 })
-    const page = extractArticle(got.text, got.href)
+    const page = extractArticle(got.text || '', got.href)
+    const botWall = !got.ok && (got.status === 401 || got.status === 403 || got.status === 429)
+    if (!got.ok && !botWall) return Response.json({ ok: false, reason: `upstream-${got.status}` }, { status: 502 })
+    const jsOnly = Boolean(page.jsOnly) || botWall
     return Response.json(
       {
         ok: true,
         title: page.title,
         url: got.href,
-        text: page.jsOnly ? '' : page.text,
-        excerpt: page.jsOnly ? '' : page.excerpt,
-        jsOnly: Boolean(page.jsOnly),
+        text: jsOnly ? '' : page.text,
+        excerpt: jsOnly ? '' : page.excerpt,
+        jsOnly,
       },
       { headers: { 'cache-control': 'public, max-age=120' } },
     )
