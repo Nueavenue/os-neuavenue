@@ -307,6 +307,244 @@ async function handleSpeakChat(request, env) {
   }
 }
 
+// GRANT 2026-12-02 Option A — hosted daf.neu search/reader (no paid key, no HTML proxy).
+// Parsers stay in sync with src/engine/hostedDafSearch.ts.
+const DAF_SEARCH_UA = 'Mozilla/5.0 (compatible; os.neu-daf/1.0; +https://os.neuavenue.com)'
+const DAF_FETCH_MS = 8000
+const DAF_MAX_BYTES = 700000
+
+function decodeHtmlEntities(raw) {
+  return String(raw || '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;|&#x27;/gi, "'")
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCharCode(parseInt(n, 16)))
+}
+
+function unwrapDdgHref(href) {
+  const trimmed = decodeHtmlEntities(String(href || '').trim())
+  if (!trimmed) return ''
+  try {
+    const absolute = trimmed.startsWith('//') ? `https:${trimmed}` : trimmed
+    const url = new URL(absolute)
+    const uddg = url.searchParams.get('uddg')
+    if (uddg) return uddg
+    return url.href
+  } catch {
+    return trimmed
+  }
+}
+
+function ipv4ToInt(host) {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host)
+  if (!m) return null
+  const parts = m.slice(1).map(Number)
+  if (parts.some((n) => n > 255)) return null
+  return ((parts[0] << 24) | (parts[1] << 16) | (parts[2] << 8) | parts[3]) >>> 0
+}
+
+function isPrivateOrLoopbackHost(hostname) {
+  const host = String(hostname || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '')
+  if (!host) return true
+  if (host === 'localhost' || host === '::1' || host === '0.0.0.0' || host === '::') return true
+  if (host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) return true
+  if (host === 'metadata.google.internal' || host.endsWith('.metadata.google.internal')) return true
+  if (host.includes(':')) {
+    if (host === '::1' || host.startsWith('fe80:') || host.startsWith('fc') || host.startsWith('fd')) return true
+    if (host.startsWith('::ffff:')) return isPrivateOrLoopbackHost(host.slice(7))
+  }
+  const n = ipv4ToInt(host)
+  if (n == null) return false
+  if (n <= 0x00ffffff) return true
+  if (n >= 0x7f000000 && n <= 0x7fffffff) return true
+  if (n >= 0x0a000000 && n <= 0x0affffff) return true
+  if (n >= 0xac100000 && n <= 0xac1fffff) return true
+  if (n >= 0xc0a80000 && n <= 0xc0a8ffff) return true
+  if (n >= 0xa9fe0000 && n <= 0xa9feffff) return true
+  return false
+}
+
+function publicHttpUrl(raw) {
+  const trimmed = String(raw || '').trim()
+  if (!trimmed) return { ok: false, reason: 'empty' }
+  let url
+  try {
+    url = new URL(trimmed)
+  } catch {
+    return { ok: false, reason: 'invalid' }
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return { ok: false, reason: 'scheme' }
+  if (url.username || url.password) return { ok: false, reason: 'userinfo' }
+  const port = url.port
+  if (port && port !== '80' && port !== '443') return { ok: false, reason: 'port' }
+  if (isPrivateOrLoopbackHost(url.hostname)) return { ok: false, reason: 'ssrf' }
+  return { ok: true, href: url.href }
+}
+
+function stripTags(html) {
+  return decodeHtmlEntities(String(html || '').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim()
+}
+
+function parseDdgHtml(html) {
+  const hits = []
+  const re = /<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi
+  let match
+  while ((match = re.exec(html))) {
+    const url = unwrapDdgHref(match[1] || '')
+    const title = stripTags(match[2] || '')
+    if (!url || !title || !/^https?:\/\//i.test(url)) continue
+    const after = html.slice(match.index, match.index + 1800)
+    const snip = /class="result__snippet"[^>]*>([\s\S]*?)<\/(?:a|span|div)/i.exec(after)
+    hits.push({
+      title: title.slice(0, 180),
+      url,
+      snippet: stripTags((snip && snip[1]) || '').slice(0, 280),
+      source: 'duckduckgo',
+    })
+    if (hits.length >= 12) break
+  }
+  return hits
+}
+
+function parseWikipediaOpenSearch(body) {
+  if (!Array.isArray(body) || body.length < 4) return []
+  const titles = Array.isArray(body[1]) ? body[1] : []
+  const snippets = Array.isArray(body[2]) ? body[2] : []
+  const links = Array.isArray(body[3]) ? body[3] : []
+  const hits = []
+  for (let i = 0; i < titles.length; i++) {
+    const title = String(titles[i] || '').trim()
+    const url = String(links[i] || '').trim()
+    if (!title || !/^https?:\/\//i.test(url)) continue
+    hits.push({
+      title: title.slice(0, 180),
+      url,
+      snippet: String(snippets[i] || '').trim().slice(0, 280),
+      source: 'wikipedia',
+    })
+  }
+  return hits
+}
+
+function mergeSearchHits(...lists) {
+  const seen = new Set()
+  const out = []
+  for (const list of lists) {
+    for (const hit of list || []) {
+      const key = String(hit.url || '')
+        .replace(/\/+$/, '')
+        .toLowerCase()
+      if (!key || seen.has(key)) continue
+      seen.add(key)
+      out.push(hit)
+      if (out.length >= 12) return out
+    }
+  }
+  return out
+}
+
+function extractArticle(html, pageUrl) {
+  const cleaned = String(html || '')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
+    .replace(/<svg[\s\S]*?<\/svg>/gi, ' ')
+  const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(cleaned)
+  const h1Match = /<h1[^>]*>([\s\S]*?)<\/h1>/i.exec(cleaned)
+  const articleMatch = /<article[\s\S]*?>([\s\S]*?)<\/article>/i.exec(cleaned)
+  const mainMatch = /<main[\s\S]*?>([\s\S]*?)<\/main>/i.exec(cleaned)
+  const bodyMatch = /<body[\s\S]*?>([\s\S]*?)<\/body>/i.exec(cleaned)
+  const chunk = (articleMatch && articleMatch[1]) || (mainMatch && mainMatch[1]) || (bodyMatch && bodyMatch[1]) || cleaned
+  const title = stripTags((titleMatch && titleMatch[1]) || (h1Match && h1Match[1]) || pageUrl).slice(0, 180)
+  const text = stripTags(chunk).slice(0, 24000)
+  return { title, text, excerpt: text.slice(0, 280) }
+}
+
+async function fetchTextCapped(url, accept) {
+  const res = await fetch(url, {
+    method: 'GET',
+    redirect: 'follow',
+    headers: { accept, 'user-agent': DAF_SEARCH_UA },
+    signal: AbortSignal.timeout(DAF_FETCH_MS),
+  })
+  const finalUrl = res.url || url
+  const gate = publicHttpUrl(finalUrl)
+  if (!gate.ok) throw new Error(gate.reason)
+  const buf = await res.arrayBuffer()
+  const slice = buf.byteLength > DAF_MAX_BYTES ? buf.slice(0, DAF_MAX_BYTES) : buf
+  const text = new TextDecoder('utf-8').decode(slice)
+  return { ok: res.ok, status: res.status, text, href: gate.href }
+}
+
+async function wikiHits(query, lang) {
+  const href = `https://${lang}.wikipedia.org/w/api.php?action=opensearch&limit=8&namespace=0&format=json&origin=*&search=${encodeURIComponent(query)}`
+  const got = await fetchTextCapped(href, 'application/json')
+  if (!got.ok) return []
+  try {
+    return parseWikipediaOpenSearch(JSON.parse(got.text))
+  } catch {
+    return []
+  }
+}
+
+async function handleDafSearch(request) {
+  const url = new URL(request.url)
+  const q = String(url.searchParams.get('q') || '').trim().slice(0, 200)
+  if (!q) return Response.json({ ok: false, query: '', results: [], reason: 'empty' }, { status: 400 })
+  const lang = /[\uac00-\ud7a3]/.test(q) ? 'ko' : 'en'
+  const ddgHref = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}`
+  let ddg = []
+  let wiki = []
+  try {
+    const [ddgGot, wikiGot] = await Promise.allSettled([
+      fetchTextCapped(ddgHref, 'text/html'),
+      wikiHits(q, lang),
+    ])
+    if (ddgGot.status === 'fulfilled' && ddgGot.value.ok) ddg = parseDdgHtml(ddgGot.value.text)
+    if (wikiGot.status === 'fulfilled') wiki = wikiGot.value
+  } catch {
+    /* fallbacks below */
+  }
+  if (wiki.length < 2) {
+    try {
+      const extra = await wikiHits(q, lang === 'ko' ? 'en' : 'ko')
+      wiki = mergeSearchHits(wiki, extra)
+    } catch {
+      /* keep wiki */
+    }
+  }
+  const results = mergeSearchHits(ddg, wiki)
+  return Response.json(
+    { ok: true, query: q, results },
+    { headers: { 'cache-control': 'public, max-age=60', 'content-type': 'application/json; charset=utf-8' } },
+  )
+}
+
+async function handleDafRead(request) {
+  const url = new URL(request.url)
+  const gate = publicHttpUrl(String(url.searchParams.get('url') || ''))
+  if (!gate.ok) return Response.json({ ok: false, reason: gate.reason }, { status: 400 })
+  try {
+    const got = await fetchTextCapped(gate.href, 'text/html')
+    if (!got.ok) return Response.json({ ok: false, reason: `upstream-${got.status}` }, { status: 502 })
+    const page = extractArticle(got.text, got.href)
+    return Response.json(
+      { ok: true, title: page.title, url: got.href, text: page.text, excerpt: page.excerpt },
+      { headers: { 'cache-control': 'public, max-age=120' } },
+    )
+  } catch (err) {
+    const reason = err && err.name === 'TimeoutError' ? 'timeout' : 'fetch-failed'
+    return Response.json({ ok: false, reason }, { status: 502 })
+  }
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url)
@@ -336,6 +574,12 @@ export default {
     }
     if (url.pathname === '/api/seat/write' && request.method === 'POST') {
       return handleSeatWrite(request, env)
+    }
+    if (url.pathname === '/api/search' && request.method === 'GET') {
+      return handleDafSearch(request)
+    }
+    if (url.pathname === '/api/read' && request.method === 'GET') {
+      return handleDafRead(request)
     }
 
     if (docsHost) {
