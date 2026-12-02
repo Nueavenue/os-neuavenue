@@ -51,7 +51,7 @@ class MainActivity : AppCompatActivity() {
                 }
             },
         )
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_JAVASCRIPT)) {
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             WebViewCompat.addDocumentStartJavaScript(
                 shell,
                 BRIDGE_JS,
