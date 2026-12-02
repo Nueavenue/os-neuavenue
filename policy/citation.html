@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Citation Card · 초안 — os.neu</title>
+    <meta name="robots" content="noindex" />
+    <link rel="icon" type="image/png" href="/brand/neuos-mark.png" />
+    <style>
+      :root { color-scheme: dark; }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font-family: Pretendard, "Apple SD Gothic Neo", system-ui, sans-serif;
+        background: #0b0c0a;
+        color: #e8eee9;
+        line-height: 1.55;
+      }
+      .banner {
+        margin: 0;
+        padding: 14px 16px;
+        background: #3a2a08;
+        color: #f3d48a;
+        text-align: center;
+        font-weight: 750;
+        font-size: 15px;
+      }
+      main { max-width: 40rem; margin: 0 auto; padding: 22px 16px 56px; }
+      h1 { margin: 0 0 6px; font-size: 1.45rem; }
+      .en { margin: 0 0 18px; color: #9be7c8; font-size: 0.92rem; font-weight: 650; }
+      nav { display: flex; flex-wrap: wrap; gap: 12px; margin: 0 0 22px; font-size: 14px; }
+      a { color: #9be7c8; }
+      .card {
+        border: 1px solid #2a302c;
+        border-radius: 14px;
+        padding: 16px;
+        background: #121410;
+      }
+      p { margin: 0 0 12px; color: #c9d0cb; }
+      ul { margin: 0 0 12px; padding-left: 1.2rem; color: #c9d0cb; }
+      .note { color: #9aa39c; font-size: 13px; }
+    </style>
+  </head>
+  <body>
+    <p class="banner" role="status">초안 — 법률 검토 중 (Draft — Under Legal Review)</p>
+    <main>
+      <h1>출처 카드</h1>
+      <p class="en">Citation Card · Draft product rule</p>
+      <nav>
+        <a href="/">os.neu</a>
+        <a href="/policy/terms">Terms</a>
+        <a href="/policy/pricing">Pricing</a>
+      </nav>
+      <div class="card">
+        <p>
+          현재 제품 규칙: daf.neu <strong>인용 넣기</strong>는 Citation Card만 app.neu(문서·시트·슬라이드)로 보냅니다.
+        </p>
+        <p>A Citation Card stores only:</p>
+        <ul>
+          <li><code>title</code></li>
+          <li><code>url</code></li>
+          <li><code>accessedAt</code> (YYYY-MM-DD)</li>
+          <li><code>excerpt</code> ≤ 200 characters</li>
+        </ul>
+        <p>
+          제3자 기사 전문은 저장하지 않습니다. Full third-party article text is <strong>not</strong> stored
+          in localStorage or app.neu payloads.
+        </p>
+        <p class="note">
+          200자를 넘는 유료 구간은 법률 검토 중(<code>COUNSEL</code>)입니다.
+          The &gt; 200-char paid tier is under legal review (COUNSEL). This page is a draft, not COUNSEL approval.
+        </p>
+      </div>
+    </main>
+  </body>
+</html>

@@ -687,6 +687,19 @@ export default {
       return serveAsset(env, request, '/finance/index.html')
     }
 
+    // GRANT-DOOR-A-STATIC-POLICY-PAGES-DRAFT-2026-12-02 — draft HTML, not SPA.
+    const policyPages = {
+      '/policy/terms': '/policy/terms.html',
+      '/policy/terms/': '/policy/terms.html',
+      '/policy/citation': '/policy/citation.html',
+      '/policy/citation/': '/policy/citation.html',
+      '/policy/pricing': '/policy/pricing.html',
+      '/policy/pricing/': '/policy/pricing.html',
+    }
+    if (url.pathname in policyPages) {
+      return serveAsset(env, request, policyPages[url.pathname])
+    }
+
     // neuos-live.iso (~360MB) exceeds the 25MB Workers static-asset file
     // limit, so it is hosted as a GitHub Release asset and redirected from
     // here (WO-UI-NEU-DOWNLOAD-1). Update the release tag below if rebuilt.
