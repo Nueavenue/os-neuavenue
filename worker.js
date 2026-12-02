@@ -311,7 +311,7 @@ async function handleSpeakChat(request, env) {
 // Parsers stay in sync with src/engine/hostedDafSearch.ts.
 const DAF_SEARCH_UA = 'Mozilla/5.0 (compatible; os.neu-daf/1.0; +https://os.neuavenue.com)'
 const DAF_FETCH_MS = 8000
-const DAF_MAX_BYTES = 700000
+const DAF_MAX_BYTES = 180000
 
 function decodeHtmlEntities(raw) {
   return String(raw || '')
@@ -451,19 +451,15 @@ function mergeSearchHits(...lists) {
 }
 
 function extractArticle(html, pageUrl) {
-  const cleaned = String(html || '')
-    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-    .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
-    .replace(/<svg[\s\S]*?<\/svg>/gi, ' ')
-  const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(cleaned)
-  const h1Match = /<h1[^>]*>([\s\S]*?)<\/h1>/i.exec(cleaned)
-  const articleMatch = /<article[\s\S]*?>([\s\S]*?)<\/article>/i.exec(cleaned)
-  const mainMatch = /<main[\s\S]*?>([\s\S]*?)<\/main>/i.exec(cleaned)
-  const bodyMatch = /<body[\s\S]*?>([\s\S]*?)<\/body>/i.exec(cleaned)
-  const chunk = (articleMatch && articleMatch[1]) || (mainMatch && mainMatch[1]) || (bodyMatch && bodyMatch[1]) || cleaned
+  const raw = String(html || '').slice(0, 180000)
+  const titleMatch = /<title[^>]*>([^<]{0,300})<\/title>/i.exec(raw)
+  const h1Match = /<h1[^>]*>([^<]{0,300})<\/h1>/i.exec(raw)
+  const cleaned = raw
+    .replace(/<script\b[\s\S]{0,8000}?<\/script>/gi, ' ')
+    .replace(/<style\b[\s\S]{0,8000}?<\/style>/gi, ' ')
+    .replace(/<noscript\b[\s\S]{0,4000}?<\/noscript>/gi, ' ')
   const title = stripTags((titleMatch && titleMatch[1]) || (h1Match && h1Match[1]) || pageUrl).slice(0, 180)
-  const text = stripTags(chunk).slice(0, 24000)
+  const text = stripTags(cleaned).slice(0, 24000)
   return { title, text, excerpt: text.slice(0, 280) }
 }
 
