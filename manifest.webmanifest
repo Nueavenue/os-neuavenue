@@ -1,0 +1,25 @@
+{
+  "name": "os.neu",
+  "short_name": "os.neu",
+  "description": "os.neu — Trusted Agent Seat. Docs, Sheets, Slides, and daf.neu in one screen.",
+  "start_url": "/?source=pwa",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0b0c0a",
+  "theme_color": "#0b0c0a",
+  "icons": [
+    {
+      "src": "/brand/os.neu-app.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/brand/os.neu-app.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

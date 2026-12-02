@@ -79,8 +79,205 @@ async function coachChatAudio(key, messages, env) {
   }
 }
 
+const HOSTED_AI_COOKIE = 'neuos_ai_q'
+const DEFAULT_HOSTED_AI_DAILY_LIMIT = 40
+const DEFAULT_HOSTED_AI_DAILY_CHARS = 80000
+const OFFICE_SYSTEM =
+  'You write office drafts for os.neu. Write in the user language. Do not invent prices, dates, KPIs, customer counts, or URLs. If a fact is missing, write "확인 필요" once and continue. Return the document body only.'
+
+function kstDay() {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Seoul',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date())
+}
+
+function readCookie(request, name) {
+  const raw = request.headers.get('Cookie') || ''
+  const parts = raw.split(';')
+  for (const part of parts) {
+    const row = part.trim()
+    if (row.startsWith(name + '=')) return decodeURIComponent(row.slice(name.length + 1))
+  }
+  return ''
+}
+
+function dailyLimits(env) {
+  const limit = Number(env.HOSTED_AI_DAILY_LIMIT)
+  const chars = Number(env.HOSTED_AI_DAILY_CHARS)
+  return {
+    limit: Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : DEFAULT_HOSTED_AI_DAILY_LIMIT,
+    chars: Number.isFinite(chars) && chars > 0 ? Math.floor(chars) : DEFAULT_HOSTED_AI_DAILY_CHARS,
+  }
+}
+
+function readQuota(request) {
+  const today = kstDay()
+  const raw = readCookie(request, HOSTED_AI_COOKIE)
+  const [day, calls, chars] = String(raw || '').split(':')
+  if (day !== today) return { day: today, calls: 0, chars: 0 }
+  return {
+    day: today,
+    calls: Math.max(0, Number(calls) || 0),
+    chars: Math.max(0, Number(chars) || 0),
+  }
+}
+
+function quotaHeaders(quota) {
+  const value = encodeURIComponent(`${quota.day}:${quota.calls}:${quota.chars}`)
+  return {
+    'set-cookie': `${HOSTED_AI_COOKIE}=${value}; Path=/; Max-Age=172800; SameSite=Lax; Secure`,
+    'cache-control': 'no-store',
+  }
+}
+
+function consumeQuota(request, env, addChars) {
+  const caps = dailyLimits(env)
+  const quota = readQuota(request)
+  if (quota.calls >= caps.limit || quota.chars >= caps.chars) {
+    return { ok: false, quota, caps }
+  }
+  quota.calls += 1
+  quota.chars += Math.max(0, addChars)
+  return { ok: true, quota, caps }
+}
+
+function limitedJson(quota, caps) {
+  return Response.json(
+    { ok: false, reason: 'limited', limit: caps.limit, chars: caps.chars, used: quota.calls },
+    { status: 429, headers: quotaHeaders(quota) },
+  )
+}
+
+function resolveOpenAiKey(request, env) {
+  const header = String(request.headers.get('x-neuos-openai-key') || '').trim()
+  if (header.startsWith('sk-') && header.length >= 20 && header.length < 500) return header
+  return String(env.OPENAI_API_KEY || '').trim()
+}
+
+function hostedModelName(raw, env) {
+  const model = String(raw || '').trim()
+  if (model.startsWith('gpt-')) return model
+  return env.JUDGE_MODEL || 'gpt-4o-mini'
+}
+
+function handleLlmSettings(env) {
+  const hasKey = Boolean(String(env.OPENAI_API_KEY || '').trim())
+  return Response.json(
+    {
+      ok: true,
+      hosted: true,
+      hasKey,
+      provider: hasKey ? 'openai' : 'none',
+      ready: hasKey ? { ok: true, via: 'openai' } : { ok: false, reason: 'hosted-no-secret' },
+    },
+    { headers: { 'cache-control': 'no-store' } },
+  )
+}
+
+async function handleLlmPing(request, env) {
+  const key = resolveOpenAiKey(request, env)
+  if (!key) return Response.json({ ok: false, reason: 'openai-unconfigured' }, { status: 503 })
+  const gate = consumeQuota(request, env, 32)
+  if (!gate.ok) return limitedJson(gate.quota, gate.caps)
+  const started = Date.now()
+  try {
+    const result = await openaiChatCompletion(
+      key,
+      [
+        { role: 'system', content: 'Reply with one short word: ok' },
+        { role: 'user', content: 'ping' },
+      ],
+      { audio: false, model: hostedModelName('', env) },
+    )
+    return Response.json(
+      { ok: true, text: result.reply, model: hostedModelName('', env), provider: 'openai', ms: Date.now() - started },
+      { headers: quotaHeaders(gate.quota) },
+    )
+  } catch {
+    return Response.json({ ok: false, reason: 'ping-failed' }, { status: 502, headers: quotaHeaders(gate.quota) })
+  }
+}
+
+async function handleOfficeAssist(request, env) {
+  const key = resolveOpenAiKey(request, env)
+  if (!key) return Response.json({ ok: false, reason: 'no-llm' }, { status: 503 })
+  let payload
+  try {
+    payload = await request.json()
+  } catch {
+    payload = {}
+  }
+  const instruction = String((payload && payload.instruction) || '').trim()
+  if (!instruction) return Response.json({ ok: false, reason: 'empty' }, { status: 400 })
+  const content = String((payload && payload.content) || '').slice(0, 6000)
+  const selection = String((payload && payload.selection) || '').slice(0, 2000)
+  const mode = payload && payload.mode === 'rewrite' ? 'rewrite' : 'write'
+  const user =
+    mode === 'rewrite'
+      ? `Instruction: ${instruction}\nSelected text:\n${selection}`
+      : `Instruction: ${instruction}\nCurrent content:\n${content || '(empty — write the page once; do not echo the instruction)'}`
+  const gate = consumeQuota(request, env, instruction.length + content.length + selection.length)
+  if (!gate.ok) return limitedJson(gate.quota, gate.caps)
+  const model = hostedModelName(payload && payload.model, env)
+  try {
+    const result = await openaiChatCompletion(
+      key,
+      [
+        { role: 'system', content: OFFICE_SYSTEM },
+        { role: 'user', content: user },
+      ],
+      { audio: false, model },
+    )
+    gate.quota.chars += (result.reply || '').length
+    return Response.json({ ok: true, text: result.reply, model, provider: 'openai' }, { headers: quotaHeaders(gate.quota) })
+  } catch {
+    return Response.json({ ok: false, reason: 'assist-error' }, { status: 502, headers: quotaHeaders(gate.quota) })
+  }
+}
+
+async function handleSeatWrite(request, env) {
+  const key = resolveOpenAiKey(request, env)
+  if (!key) return Response.json({ ok: false, reason: 'no-llm' }, { status: 503 })
+  let payload
+  try {
+    payload = await request.json()
+  } catch {
+    payload = {}
+  }
+  const instruction = String((payload && payload.instruction) || '').trim()
+  if (!instruction) return Response.json({ ok: false, reason: 'empty' }, { status: 400 })
+  const gate = consumeQuota(request, env, instruction.length)
+  if (!gate.ok) return limitedJson(gate.quota, gate.caps)
+  const model = hostedModelName(payload && payload.model, env)
+  try {
+    const result = await openaiChatCompletion(
+      key,
+      [
+        { role: 'system', content: OFFICE_SYSTEM },
+        { role: 'user', content: instruction },
+      ],
+      { audio: false, model },
+    )
+    const text = result.reply || ''
+    gate.quota.chars += text.length
+    const body = `${JSON.stringify({ ok: true, piece: text, full: text, done: true })}\n`
+    return new Response(body, {
+      status: 200,
+      headers: {
+        ...quotaHeaders(gate.quota),
+        'content-type': 'application/x-ndjson; charset=utf-8',
+      },
+    })
+  } catch {
+    return Response.json({ ok: false, reason: 'seat-write-error' }, { status: 502, headers: quotaHeaders(gate.quota) })
+  }
+}
+
 async function handleSpeakChat(request, env) {
-  const key = (env.OPENAI_API_KEY || '').trim()
+  const key = resolveOpenAiKey(request, env)
   if (!key) return Response.json({ ok: false, reason: 'openai-unconfigured' }, { status: 503 })
   let payload
   try {
@@ -90,6 +287,8 @@ async function handleSpeakChat(request, env) {
   }
   const message = String((payload && payload.message) || '').trim()
   if (!message) return Response.json({ ok: false, reason: 'empty' }, { status: 400 })
+  const gate = consumeQuota(request, env, message.length)
+  if (!gate.ok) return limitedJson(gate.quota, gate.caps)
   const rawHistory = Array.isArray(payload && payload.history) ? payload.history : []
   const history = rawHistory
     .filter((turn) => turn && (turn.role === 'user' || turn.role === 'assistant') && String(turn.content || '').trim())
@@ -101,9 +300,10 @@ async function handleSpeakChat(request, env) {
       payload && payload.audio === true
         ? await coachChatAudio(key, messages, env)
         : await coachChatText(key, messages, env)
-    return Response.json({ ok: true, ...result })
+    gate.quota.chars += String((result && result.reply) || '').length
+    return Response.json({ ok: true, ...result }, { headers: quotaHeaders(gate.quota) })
   } catch {
-    return Response.json({ ok: false, reason: 'coach-unavailable' }, { status: 502 })
+    return Response.json({ ok: false, reason: 'coach-unavailable' }, { status: 502, headers: quotaHeaders(gate.quota) })
   }
 }
 
@@ -124,6 +324,18 @@ export default {
 
     if (url.pathname === '/api/speak/chat' && request.method === 'POST') {
       return handleSpeakChat(request, env)
+    }
+    if (url.pathname === '/api/llm/settings' && (request.method === 'GET' || request.method === 'POST')) {
+      return handleLlmSettings(env)
+    }
+    if (url.pathname === '/api/llm/ping' && request.method === 'POST') {
+      return handleLlmPing(request, env)
+    }
+    if (url.pathname === '/api/office/assist' && request.method === 'POST') {
+      return handleOfficeAssist(request, env)
+    }
+    if (url.pathname === '/api/seat/write' && request.method === 'POST') {
+      return handleSeatWrite(request, env)
     }
 
     if (docsHost) {
