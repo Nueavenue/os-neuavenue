@@ -10,13 +10,13 @@
   "theme_color": "#0b0c0a",
   "icons": [
     {
-      "src": "/brand/os.neu-app.png",
+      "src": "/brand/os.neu-app.png?v=1.0.40",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/brand/os.neu-app.png",
+      "src": "/brand/os.neu-app.png?v=1.0.40",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
